@@ -1,0 +1,81 @@
+name: projet9-tickets
+
+services:
+  redpanda:
+    build:
+      context: .
+      dockerfile: Dockerfile.redpanda
+    container_name: redpanda
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr=internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports:
+      - "18081:18081"
+      - "18082:18082"
+      - "19092:19092"
+      - "19644:9644"
+    volumes:
+      - redpanda-data-docker:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  console:
+    image: redpandadata/console:latest
+    container_name: redpanda-console
+    depends_on:
+      - redpanda
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_BROKERS: "redpanda:9092"
+
+  topic-create:
+    build:
+      context: .
+      dockerfile: Dockerfile.redpanda
+    container_name: topic-create
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "rpk topic create client_tickets --brokers redpanda:9092 || true"
+
+  producer:
+    build:
+      context: .
+      dockerfile: Dockerfile.producer
+    container_name: producer
+    depends_on:
+      topic-create:
+        condition: service_completed_successfully
+    environment:
+      BOOTSTRAP_SERVERS: "redpanda:9092"
+
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    container_name: spark-app
+    depends_on:
+      topic-create:
+        condition: service_completed_successfully
+    environment:
+      BOOTSTRAP_SERVERS: "redpanda:9092"
+    volumes:
+      - ./resultats_json:/app/resultats_json
+
+volumes:
+  redpanda-data-docker:
